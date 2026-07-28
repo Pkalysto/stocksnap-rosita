@@ -11,6 +11,10 @@ import { raceWithTimeout, validateImageFile } from './lib/browserSafety';
 import { buildDemoProducts, createManualProduct, DemoScenario, exportRowsToCsv, extractInventoryRows, normalizeOcrText, ProductRow } from './lib/extractor';
 import { buildInventoryXlsx, buildSageRetailCsv, buildWeasyCatalogXlsx } from './lib/exporters';
 import { confirmInventoryBatch, loadInventory, saveInventory } from './lib/inventory';
+import { analyzeImageWithVision, blobToBase64, resolveVisionEndpoint, VisionEndpoint } from './lib/vision';
+import { DEFAULT_REMOTE_AI_URL } from './lib/config';
+
+const REMOTE_AI_URL_STORAGE_KEY = 'stocksnap-rosita.remote-ai-url.v1';
 
 const scenarioLabels: Record<DemoScenario, string> = {
   'prateleira-retalho': 'Produtos em prateleira',
@@ -50,6 +54,31 @@ function App() {
   const [weasyTemplateName, setWeasyTemplateName] = useState('');
   const [showDemoMapping, setShowDemoMapping] = useState(false);
   const [storageWarning, setStorageWarning] = useState('');
+  const [remoteAiUrl, setRemoteAiUrl] = useState(() => {
+    try {
+      return window.localStorage.getItem(REMOTE_AI_URL_STORAGE_KEY) || DEFAULT_REMOTE_AI_URL;
+    } catch {
+      return DEFAULT_REMOTE_AI_URL;
+    }
+  });
+  const [visionEndpoint, setVisionEndpoint] = useState<VisionEndpoint | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    try {
+      window.localStorage.setItem(REMOTE_AI_URL_STORAGE_KEY, remoteAiUrl);
+    } catch {
+      // storage indisponível — a app continua, apenas sem memorizar o URL
+    }
+    const timer = window.setTimeout(() => {
+      resolveVisionEndpoint(remoteAiUrl).then((endpoint) => {
+        if (!active) return;
+        setVisionEndpoint(endpoint);
+        if (endpoint) setOcrStatus(endpoint.remote ? 'IA na nuvem pronta — analise uma fotografia' : 'IA de visão local pronta — analise uma fotografia');
+      });
+    }, 500);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [remoteAiUrl]);
 
   const totals = useMemo(() => ({
     items: rows.reduce((sum, row) => sum + row.quantidade, 0),
@@ -128,6 +157,33 @@ function App() {
     }
     setIsReading(true);
     setOcrStatus('A preparar reconhecimento…');
+
+    const endpoint = visionEndpoint ?? await resolveVisionEndpoint(remoteAiUrl);
+    if (endpoint) {
+      const sourceLabel = endpoint.remote ? 'IA na nuvem' : 'IA local';
+      try {
+        setOcrStatus(`A analisar a fotografia com ${sourceLabel}…`);
+        const blob = await fetch(previewUrl).then((response) => response.blob());
+        const base64 = await blobToBase64(blob);
+        const extracted = await raceWithTimeout(
+          analyzeImageWithVision(base64, endpoint.model, endpoint.baseUrl),
+          180_000,
+          'A análise demorou demasiado tempo.'
+        );
+        if (extracted.length) {
+          setVisionEndpoint(endpoint);
+          setRows(extracted);
+          setOcrStatus(`${sourceLabel} · ${extracted.length} produto(s) reconhecido(s) — reveja antes de confirmar`);
+          setIsReading(false);
+          return;
+        }
+        setOcrStatus(`A ${sourceLabel} não devolveu produtos — a tentar OCR de texto…`);
+      } catch (error) {
+        console.error(error);
+        setOcrStatus(`${sourceLabel} indisponível — a usar OCR de texto…`);
+      }
+    }
+
     try {
       const result = await raceWithTimeout(
         recognize(previewUrl, 'por+eng', {
@@ -329,7 +385,7 @@ function App() {
                   <tbody>{rows.map((row) => (
                     <tr key={row.id}>
                       <td><input className="mono" value={row.referencia} onChange={(e) => updateCell(row.id, 'referencia', e.target.value)} /></td>
-                      <td><input className="product-input" value={row.designacao} onChange={(e) => updateCell(row.id, 'designacao', e.target.value)} /><small>{row.categoria}</small></td>
+                      <td><input className="product-input" title={row.designacao} value={row.designacao} onChange={(e) => updateCell(row.id, 'designacao', e.target.value)} /><small>{row.categoria}</small></td>
                       <td><input value={row.marca} onChange={(e) => updateCell(row.id, 'marca', e.target.value)} /></td>
                       <td><input className="mono model-input" value={row.modelo} onChange={(e) => updateCell(row.id, 'modelo', e.target.value)} /></td>
                       <td><input value={row.tamanho} onChange={(e) => updateCell(row.id, 'tamanho', e.target.value)} /></td>
@@ -406,8 +462,17 @@ function App() {
 
       {settingsOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}>
         <section className="sage-modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="weasy-settings-title">
-          <header><div><span className="site-logo"><Settings size={20} /></span><div><h2 id="weasy-settings-title">Configurar exportação Weasy</h2><p>Uma orientação simples para preparar o ficheiro do site.</p></div></div><button className="icon-button" aria-label="Fechar definições Weasy" onClick={() => setSettingsOpen(false)}><X size={18} /></button></header>
+          <header><div><span className="site-logo"><Settings size={20} /></span><div><h2 id="weasy-settings-title">Definições</h2><p>Serviço de IA e exportação Weasy.</p></div></div><button className="icon-button" aria-label="Fechar definições" onClick={() => setSettingsOpen(false)}><X size={18} /></button></header>
           <div className="settings-body">
+            <div className="sage-fields">
+              <label className="field"><span>Serviço de IA na nuvem (URL do proxy — opcional)</span><input value={remoteAiUrl} placeholder="https://stocksnap-ai-proxy.exemplo.workers.dev" onChange={(event) => setRemoteAiUrl(event.target.value)} /></label>
+            </div>
+            <div className="sage-facts">
+              {visionEndpoint
+                ? <span><CheckCircle2 size={14} /> IA ativa: {visionEndpoint.model} · {visionEndpoint.remote ? 'nuvem (proxy)' : 'local (Ollama)'}</span>
+                : <span><CircleHelp size={14} /> Sem serviço de IA detetado — as fotografias usam OCR de texto</span>}
+            </div>
+
             <div className="settings-demo-banner"><span>DEMO</span><div><strong>Demonstração segura para o cliente</strong><small>Nesta fase, carregar um ficheiro apenas apresenta o percurso e um mapeamento ilustrativo. Nada é enviado, importado ou publicado.</small></div></div>
 
             <div className="customer-guide">

@@ -38,7 +38,8 @@ describe('Weasy Gold website export', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Fechar definições do site' }));
     fireEvent.click(screen.getByRole('link', { name: 'Definições' }));
 
-    const settingsDialog = await screen.findByRole('dialog', { name: 'Configurar exportação Weasy' });
+    const settingsDialog = await screen.findByRole('dialog', { name: 'Definições' });
+    expect(within(settingsDialog).getByRole('textbox', { name: 'Serviço de IA na nuvem (URL do proxy — opcional)' })).toBeTruthy();
     expect(within(settingsDialog).getByText('Demonstração segura para o cliente')).toBeTruthy();
     expect(within(settingsDialog).getByText('Carregar ficheiro-base Weasy')).toBeTruthy();
     expect(within(settingsDialog).getByRole('button', { name: 'Usar modelo de demonstração' })).toBeTruthy();

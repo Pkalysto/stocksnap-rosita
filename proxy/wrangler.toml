@@ -1,0 +1,10 @@
+name = "stocksnap-ai-proxy"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+# Depois do deploy, definir os secrets/variáveis:
+#   npx wrangler secret put GEMINI_API_KEY
+# Variáveis opcionais (podem também ser definidas no dashboard):
+# [vars]
+# GEMINI_MODEL = "gemini-flash-latest"
+# ALLOWED_ORIGINS = "https://pkalysto.github.io,http://127.0.0.1:5174,http://localhost:5174"
