@@ -8,11 +8,12 @@ import {
 import { recognize } from 'tesseract.js';
 import './styles.css';
 import { raceWithTimeout, validateImageFile } from './lib/browserSafety';
-import { buildDemoProducts, createManualProduct, DemoScenario, exportRowsToCsv, normalizeOcrText, parseRositaLines, ProductRow } from './lib/extractor';
+import { buildDemoProducts, createManualProduct, DemoScenario, exportRowsToCsv, extractInventoryRows, normalizeOcrText, ProductRow } from './lib/extractor';
 import { buildInventoryXlsx, buildSageRetailCsv, buildWeasyCatalogXlsx } from './lib/exporters';
 import { confirmInventoryBatch, loadInventory, saveInventory } from './lib/inventory';
 
 const scenarioLabels: Record<DemoScenario, string> = {
+  'prateleira-retalho': 'Produtos em prateleira',
   bolsas: 'Malas e acessórios',
   'blusas-verao': 'Roupa e coleção de verão',
   'caixa-beppi': 'Calçado e caixas',
@@ -22,14 +23,14 @@ const scenarioLabels: Record<DemoScenario, string> = {
 const currency = new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' });
 
 function App() {
-  const [scenario, setScenario] = useState<DemoScenario>('caixa-beppi');
+  const [scenario, setScenario] = useState<DemoScenario>('prateleira-retalho');
   const [inventory, setInventory] = useState(() => loadInventory(window.localStorage));
   const [previewUrl, setPreviewUrl] = useState('');
-  const [freeText, setFreeText] = useState('Desportivo 40 FIT-INS BEPPI AZUL 2221540-40\n36.99€\n10 pijamas a 12,50\n10 calças a 18,00');
+  const [freeText, setFreeText] = useState('');
   const [rows, setRows] = useState<ProductRow[]>(() => {
     if (inventory.draftRows.length) return inventory.draftRows;
     if (inventory.catalog.length || inventory.movements.length) return [];
-    return buildDemoProducts('caixa-beppi');
+    return [];
   });
   const [confirmed, setConfirmed] = useState(false);
   const [ocrStatus, setOcrStatus] = useState('Motor OCR disponível');
@@ -113,10 +114,10 @@ function App() {
   };
 
   const parseText = (text = freeText) => {
-    const extracted = parseRositaLines(text);
+    const extracted = extractInventoryRows(text);
     setRows(extracted.length ? extracted : buildDemoProducts(scenario));
     setConfirmed(false);
-    setOcrStatus(extracted.length ? `${extracted.length} produto(s) estruturado(s)` : 'Sem linhas reconhecidas — carregado exemplo assistido');
+    setOcrStatus(extracted.length ? `${extracted.length} produto(s) pronto(s) para revisão` : 'Sem texto reconhecido — introduza uma lista ou adicione um produto');
   };
 
   const readPhoto = async () => {
@@ -139,9 +140,9 @@ function App() {
       );
       const text = normalizeOcrText(result.data.text);
       setFreeText(text || '');
-      const extracted = parseRositaLines(text);
+      const extracted = extractInventoryRows(text);
       setRows(extracted.length ? extracted : buildDemoProducts(scenario));
-      setOcrStatus(extracted.length ? `Análise concluída · ${extracted.length} produto(s)` : 'Texto lido — reveja antes de gerar a tabela');
+      setOcrStatus(extracted.length ? `Análise concluída · ${extracted.length} produto(s) para revisão` : 'Não foi detetado texto útil — introduza a lista manualmente');
     } catch (error) {
       console.error(error);
       setOcrStatus(error instanceof Error && error.message.includes('demorou')
@@ -324,7 +325,7 @@ function App() {
 
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>Referência</th><th>Produto</th><th>Marca</th><th>Modelo</th><th>Tam.</th><th>Cor</th><th>Qtd.</th><th>Preço</th><th>Conf.</th><th><span className="sr-only">Ações</span></th></tr></thead>
+                  <thead><tr><th>Referência</th><th>Produto</th><th>Marca</th><th>Modelo</th><th>Tam./Formato</th><th>Cor/Variante</th><th>Qtd.</th><th>Preço</th><th>Conf.</th><th><span className="sr-only">Ações</span></th></tr></thead>
                   <tbody>{rows.map((row) => (
                     <tr key={row.id}>
                       <td><input className="mono" value={row.referencia} onChange={(e) => updateCell(row.id, 'referencia', e.target.value)} /></td>

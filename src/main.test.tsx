@@ -22,6 +22,8 @@ describe('Weasy Gold website export', () => {
     await act(async () => { await import('./main'); });
 
     expect(screen.getByText('Modelo')).toBeTruthy();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Tipo de conteúdo' }), { target: { value: 'caixa-beppi' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Analisar texto' }));
     fireEvent.click(screen.getByRole('button', { name: 'Adicionar variante de Sandália bebé Beppi rosa' }));
     expect(screen.getAllByDisplayValue('JX 25-320')).toHaveLength(4);
 

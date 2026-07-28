@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildDemoProducts, createManualProduct, exportRowsToCsv, normalizeOcrText, parseRositaLines } from './extractor';
+import { buildDemoProducts, createManualProduct, createOcrReviewProduct, exportRowsToCsv, extractInventoryRows, normalizeOcrText, parseRositaLines } from './extractor';
 
 describe('normalizeOcrText', () => {
   it('cleans noisy OCR spacing and euro symbols before parsing', () => {
@@ -34,6 +34,47 @@ describe('parseRositaLines', () => {
       { designacao: 'Calças', quantidade: 10, precoUnitario: 18 }
     ]);
   });
+
+  it('keeps recognised general-retail products even when shelf OCR misses their prices', () => {
+    const rows = parseRositaLines([
+      'FLOTA ACTIVE PLUS',
+      'ASEVI DESINFECTANTE MULTIUSOS',
+      'SANYTOL LIMPADOR DESINFECTANTE'
+    ].join('\n'));
+
+    expect(rows.map((row) => ({
+      designacao: row.designacao,
+      categoria: row.categoria,
+      marca: row.marca,
+      precoUnitario: row.precoUnitario,
+      confianca: row.confianca
+    }))).toEqual([
+      { designacao: 'Flota Active Plus', categoria: 'Limpeza', marca: 'FLOTA', precoUnitario: 0, confianca: 0.58 },
+      { designacao: 'Asevi Desinfectante Multiusos', categoria: 'Limpeza', marca: 'ASEVI', precoUnitario: 0, confianca: 0.58 },
+      { designacao: 'Sanytol Limpador Desinfectante', categoria: 'Limpeza', marca: 'SANYTOL', precoUnitario: 0, confianca: 0.58 }
+    ]);
+  });
+
+  it('extracts a shelf product and price when OCR keeps them on the same line', () => {
+    const rows = parseRositaLines('FLOTA ACTIVE PLUS 2,15 €');
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      designacao: 'Flota Active Plus',
+      categoria: 'Limpeza',
+      marca: 'FLOTA',
+      quantidade: 1,
+      precoUnitario: 2.15,
+      confianca: 0.68
+    });
+  });
+
+  it('never discards non-empty OCR text when no structured pattern matches', () => {
+    const rows = extractInventoryRows('Rótulo desfocado mas parcialmente legível');
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ categoria: 'Por classificar', confianca: 0.25 });
+  });
 });
 
 describe('buildDemoProducts', () => {
@@ -57,6 +98,19 @@ describe('createManualProduct', () => {
       confianca: 0,
       observacoes: 'Produto criado manualmente; preencher e confirmar.'
     });
+  });
+
+  it('creates an editable low-confidence row when OCR text has no supported product pattern', () => {
+    const row = createOcrReviewProduct('Rótulo parcialmente legível\ntexto adicional');
+
+    expect(row).toMatchObject({
+      designacao: 'Rótulo parcialmente legível',
+      categoria: 'Por classificar',
+      quantidade: 1,
+      precoUnitario: 0,
+      confianca: 0.25
+    });
+    expect(row.observacoes).toContain('OCR sem estrutura suficiente');
   });
 });
 
